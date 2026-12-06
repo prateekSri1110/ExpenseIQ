@@ -1,134 +1,126 @@
 package com.expense.ExpenseIQ.Service.Impl;
 
+import com.expense.ExpenseIQ.Config.ExcelConverter;
+import com.expense.ExpenseIQ.Dtos.TransactionDTO;
 import com.expense.ExpenseIQ.Entity.UploadedTransaction;
 import com.expense.ExpenseIQ.Repository.UploadedTransactionRepository;
 import com.expense.ExpenseIQ.Service.InvalidTransactionCsvException;
 import com.expense.ExpenseIQ.Service.TransactionUploadService;
-import org.apache.commons.csv.CSVFormat;
-import org.apache.commons.csv.CSVParser;
-import org.apache.commons.csv.CSVRecord;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.io.IOException;
-import java.io.InputStreamReader;
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 
 @Service
+@RequiredArgsConstructor
 public class TransactionUploadServiceImpl implements TransactionUploadService {
-    private static final CSVFormat CSV_FORMAT = CSVFormat.DEFAULT.builder()
-            .setHeader()
-            .setSkipHeaderRecord(true)
-            .setIgnoreEmptyLines(true)
-            .setTrim(true)
-            .get();
+
+    private final UploadedTransactionRepository repository;
+    private final ExcelConverter excelConverter;
 
     private static final List<DateTimeFormatter> DATE_TIME_FORMATS = List.of(
             DateTimeFormatter.ISO_LOCAL_DATE_TIME,
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ROOT),
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT),
             DateTimeFormatter.ofPattern("M/d/uuuu H:mm:ss", Locale.ROOT),
             DateTimeFormatter.ofPattern("M/d/uuuu H:mm", Locale.ROOT),
-            DateTimeFormatter.ofPattern("M/d/uuuu h:mm:ss a", Locale.US)
+            DateTimeFormatter.ofPattern("M/d/uuuu h:mm:ss a", Locale.US),
+            DateTimeFormatter.ofPattern("M/d/uuuu h:mm a", Locale.US)
     );
-
-    private final UploadedTransactionRepository repository;
-
-    public TransactionUploadServiceImpl(UploadedTransactionRepository repository) {
-        this.repository = repository;
-    }
 
     @Override
     @Transactional
-    public int uploadCsv(MultipartFile file) {
+    public int uploadCsv(MultipartFile file) throws Exception {
         if (file == null || file.isEmpty()) {
             throw new InvalidTransactionCsvException("Upload a non-empty CSV file.");
         }
-
-        try (CSVParser parser = CSVParser.parse(new InputStreamReader(file.getInputStream(), StandardCharsets.UTF_8), CSV_FORMAT)) {
-            Map<String, Integer> columns = getColumns(parser.getHeaderMap());
-            List<UploadedTransaction> transactions = new ArrayList<>();
-
-            for (CSVRecord record : parser) {
-                if (record.size() != columns.size()) {
-                    throw new InvalidTransactionCsvException("CSV row " + record.getRecordNumber() + " has an unexpected number of columns.");
-                }
-                try {
-                    transactions.add(new UploadedTransaction(
-                            parseDateTime(value(record, columns, "datetime")),
-                            value(record, columns, "to"),
-                            value(record, columns, "from"),
-                            parseAmount(value(record, columns, "creditamt")),
-                            parseAmount(value(record, columns, "debitamt"))
-                    ));
-                } catch (DateTimeParseException | NumberFormatException exception) {
-                    throw new InvalidTransactionCsvException(
-                            "CSV row " + record.getRecordNumber() + " contains an invalid date/time or amount.", exception);
-                }
-            }
-            if (transactions.isEmpty()) {
-                throw new InvalidTransactionCsvException("The CSV file contains no transaction rows.");
-            }
-            repository.saveAll(transactions);
-            return transactions.size();
-        } catch (IOException exception) {
-            throw new InvalidTransactionCsvException("Unable to read the uploaded CSV file.", exception);
+        List<TransactionDTO> transactionDtos = excelConverter.convert(file, TransactionDTO.class);
+        if (transactionDtos.isEmpty()) {
+            throw new InvalidTransactionCsvException("The CSV file contains no transaction rows.");
         }
-    }
 
-    private Map<String, Integer> getColumns(Map<String, Integer> headers) {
-        if (headers == null || headers.isEmpty()) {
-            throw new InvalidTransactionCsvException("The CSV file must include a header row.");
+        List<UploadedTransaction> transactions = new ArrayList<>(transactionDtos.size());
+        for (int index = 0; index < transactionDtos.size(); index++) {
+            TransactionDTO dto = transactionDtos.get(index);
+            long rowNumber = index + 2;
+            LocalDateTime dateTime = parseDateTime(dto.getDate(), dto.getTime(), rowNumber);
+            BigDecimal amount = parseAmount(dto.getAmount(), rowNumber);
+            transactions.add(new UploadedTransaction(
+                    dateTime.toLocalDate(),
+                    dateTime.toLocalTime(),
+                    dto.getReceived(),
+                    dto.getPaid(),
+                    dto.getTo(),
+                    dto.getFrom(),
+                    dto.getTransactionId(),
+                    amount
+            ));
         }
-        Map<String, Integer> columns = new HashMap<>();
-        headers.forEach((header, index) -> {
-            String normalized = normalizeHeader(header);
-            if (columns.put(normalized, index) != null) {
-                throw new InvalidTransactionCsvException("The CSV contains duplicate column headers.");
-            }
-        });
-        for (String required : List.of("datetime", "to", "from", "creditamt", "debitamt")) {
-            if (!columns.containsKey(required)) {
-                throw new InvalidTransactionCsvException(
-                        "Missing required CSV column: " + required);
-            }
+
+        repository.saveAll(transactions);
+        return transactions.size();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<TransactionDTO> getTransactionsByDateRange(LocalDate startDate, LocalDate endDate) {
+        if (startDate == null || endDate == null || startDate.isAfter(endDate)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Start date must be on or before end date.");
         }
-        return columns;
+
+        return repository.findByDateBetweenOrderByDateAscTimeAsc(startDate, endDate).stream()
+                .map(transaction -> new TransactionDTO(
+                        transaction.getDate() == null ? null : transaction.getDate().toString(),
+                        transaction.getTime() == null ? null : transaction.getTime().toString(),
+                        transaction.getReceived(),
+                        transaction.getPaid(),
+                        transaction.getTo(),
+                        transaction.getFrom(),
+                        transaction.getTransactionId(),
+                        transaction.getAmount() == null ? null : transaction.getAmount().toPlainString()
+                ))
+                .toList();
     }
 
-    private String normalizeHeader(String header) {
-        String withoutBom = header.replace("\uFEFF", "");
-        return withoutBom.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
-    }
+    private LocalDateTime parseDateTime(String date, String time, long rowNumber) {
+        if (date == null || date.isBlank()) {
+            throw new InvalidTransactionCsvException("CSV row " + rowNumber + " is missing a date.");
+        }
+        String value = time == null || time.isBlank()
+                ? date.trim()
+                : date.trim() + " " + time.trim();
 
-    private String value(CSVRecord record, Map<String, Integer> columns, String column) {
-        return record.get(columns.get(column)).trim();
-    }
-
-    private LocalDateTime parseDateTime(String value) {
         for (DateTimeFormatter formatter : DATE_TIME_FORMATS) {
             try {
                 return LocalDateTime.parse(value, formatter);
             } catch (DateTimeParseException ignored) {
-                // Try the next supported timestamp format.
+                // Try the next supported date/time format.
             }
         }
-        throw new DateTimeParseException("Unsupported date/time format", value, 0);
+        throw new InvalidTransactionCsvException(
+                "CSV row " + rowNumber + " contains an unsupported date/time format: " + value + ".");
     }
 
-    private BigDecimal parseAmount(String value) {
-        if (value.isBlank()) {
+    private BigDecimal parseAmount(String amount, long rowNumber) {
+        if (amount == null || amount.isBlank()) {
             return null;
         }
-        return new BigDecimal(value.replace(",", ""));
+        try {
+            return new BigDecimal(amount.trim().replace(",", ""));
+        } catch (NumberFormatException exception) {
+            throw new InvalidTransactionCsvException(
+                    "CSV row " + rowNumber + " contains an invalid amount.", exception);
+        }
     }
 }

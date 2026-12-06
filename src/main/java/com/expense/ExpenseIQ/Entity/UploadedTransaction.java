@@ -6,65 +6,57 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import lombok.Getter;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.LocalDate;
+import java.time.LocalTime;
 
 @Entity
 @Table(name = "uploaded_transactions")
+@Getter
 public class UploadedTransaction {
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "date_time", nullable = false)
-    private LocalDateTime dateTime;
+    @Column(name = "date")
+    private LocalDate date;
 
-    @Column(name = "to_party", length = 255)
+    @Column(name = "time")
+    private LocalTime time;
+
+    @Column(name = "received")
+    private String received;
+
+    @Column(name = "paid")
+    private String paid;
+
+    @Column(name = "to_party")
     private String to;
 
-    @Column(name = "from_party", length = 255)
+    @Column(name = "from_party")
     private String from;
 
-    @Column(name = "credit_amount", precision = 19, scale = 4)
-    private BigDecimal creditAmount;
+    @Column(name = "transaction_id")
+    private String transactionId;
 
-    @Column(name = "debit_amount", precision = 19, scale = 4)
-    private BigDecimal debitAmount;
+    @Column(name = "amount")
+    private BigDecimal amount;
 
     protected UploadedTransaction() {
     }
 
-    public UploadedTransaction(LocalDateTime dateTime, String to, String from,
-                               BigDecimal creditAmount, BigDecimal debitAmount) {
-        this.dateTime = dateTime;
+    public UploadedTransaction(LocalDate date, LocalTime time, String received, String paid,
+                               String to, String from, String transactionId, BigDecimal amount) {
+        this.date = date;
+        this.time = time;
+        this.received = received;
+        this.paid = paid;
         this.to = to;
         this.from = from;
-        this.creditAmount = creditAmount;
-        this.debitAmount = debitAmount;
-    }
-
-    public Long getId() {
-        return id;
-    }
-
-    public LocalDateTime getDateTime() {
-        return dateTime;
-    }
-
-    public String getTo() {
-        return to;
-    }
-
-    public String getFrom() {
-        return from;
-    }
-
-    public BigDecimal getCreditAmount() {
-        return creditAmount;
-    }
-
-    public BigDecimal getDebitAmount() {
-        return debitAmount;
+        this.transactionId = transactionId;
+        this.amount = amount;
     }
 }

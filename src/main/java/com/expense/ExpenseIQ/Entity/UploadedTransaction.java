@@ -39,7 +39,7 @@ public class UploadedTransaction {
     @Column(name = "from_party")
     private String from;
 
-    @Column(name = "transaction_id")
+    @Column(name = "transaction_id", unique = true, length = 255)
     private String transactionId;
 
     @Column(name = "amount")

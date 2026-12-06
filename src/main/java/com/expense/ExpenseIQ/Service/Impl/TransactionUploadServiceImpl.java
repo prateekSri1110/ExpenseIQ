@@ -4,8 +4,10 @@ import com.expense.ExpenseIQ.Config.ExcelConverter;
 import com.expense.ExpenseIQ.Dtos.TransactionDTO;
 import com.expense.ExpenseIQ.Entity.UploadedTransaction;
 import com.expense.ExpenseIQ.Repository.UploadedTransactionRepository;
+import com.expense.ExpenseIQ.Service.DuplicateTransactionIdException;
 import com.expense.ExpenseIQ.Service.InvalidTransactionCsvException;
 import com.expense.ExpenseIQ.Service.TransactionUploadService;
+import org.springframework.dao.DataIntegrityViolationException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -19,8 +21,10 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -51,9 +55,22 @@ public class TransactionUploadServiceImpl implements TransactionUploadService {
         }
 
         List<UploadedTransaction> transactions = new ArrayList<>(transactionDtos.size());
+        Set<String> transactionIds = new HashSet<>();
         for (int index = 0; index < transactionDtos.size(); index++) {
             TransactionDTO dto = transactionDtos.get(index);
             long rowNumber = index + 2;
+            String transactionId = dto.getTransactionId() == null ? null : dto.getTransactionId().trim();
+            if (transactionId == null || transactionId.isEmpty()) {
+                throw new InvalidTransactionCsvException(
+                        "CSV row " + rowNumber + " is missing a transaction ID.");
+            }
+            if (transactionId.length() > 255) {
+                throw new InvalidTransactionCsvException(
+                        "CSV row " + rowNumber + " has a transaction ID longer than 255 characters.");
+            }
+            if (!transactionIds.add(transactionId)) {
+                throw new DuplicateTransactionIdException(transactionId);
+            }
             LocalDateTime dateTime = parseDateTime(dto.getDate(), dto.getTime(), rowNumber);
             BigDecimal amount = parseAmount(dto.getAmount(), rowNumber);
             transactions.add(new UploadedTransaction(
@@ -63,12 +80,21 @@ public class TransactionUploadServiceImpl implements TransactionUploadService {
                     dto.getPaid(),
                     dto.getTo(),
                     dto.getFrom(),
-                    dto.getTransactionId(),
+                    transactionId,
                     amount
             ));
         }
 
-        repository.saveAll(transactions);
+        repository.findByTransactionIdIn(new ArrayList<>(transactionIds)).stream()
+                .findFirst()
+                .ifPresent(existing -> {
+                    throw new DuplicateTransactionIdException(existing.getTransactionId());
+                });
+        try {
+            repository.saveAllAndFlush(transactions);
+        } catch (DataIntegrityViolationException exception) {
+            throw new DuplicateTransactionIdException();
+        }
         return transactions.size();
     }
 

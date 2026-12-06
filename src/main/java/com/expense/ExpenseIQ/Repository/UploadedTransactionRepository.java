@@ -8,4 +8,5 @@ import java.util.List;
 
 public interface UploadedTransactionRepository extends JpaRepository<UploadedTransaction, Long> {
     List<UploadedTransaction> findByDateBetweenOrderByDateAscTimeAsc(LocalDate startDate, LocalDate endDate);
+    List<UploadedTransaction> findByTransactionIdIn(List<String> transactionIds);
 }

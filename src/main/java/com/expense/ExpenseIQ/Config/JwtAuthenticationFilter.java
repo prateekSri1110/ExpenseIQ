@@ -8,6 +8,7 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.Cookie;
 import org.springframework.security.authentication.BadCredentialsException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -16,9 +17,12 @@ import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.util.Objects;
+import java.util.Set;
 
 @Component
 @RequiredArgsConstructor
@@ -40,22 +44,29 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             HttpServletRequest request,
             HttpServletResponse response,
             FilterChain filterChain) throws ServletException, IOException {
-        String authorization = request.getHeader("Authorization");
-        if (authorization == null || !authorization.startsWith("Bearer ")) {
+        String token = extractToken(request);
+        if (token == null) {
             filterChain.doFilter(request, response);
             return;
         }
 
-        String token = authorization.substring(7);
         try {
+            if (!hasBearerToken(request) && !isSafeMethod(request.getMethod())) {
+                String csrfToken = jwtService.extractCsrfToken(token);
+                if (!StringUtils.hasText(csrfToken)
+                        || !Objects.equals(csrfToken, request.getHeader("X-CSRF-TOKEN"))) {
+                    response.sendError(HttpServletResponse.SC_FORBIDDEN, "Missing or invalid CSRF token.");
+                    return;
+                }
+            }
             String subject = jwtService.extractSubject(token);
             String tokenId = jwtService.extractTokenId(token);
             if (subject == null || subject.isBlank() || tokenId == null || tokenId.isBlank()) {
                 authenticationEntryPoint.commence(request, response, new BadCredentialsException("Invalid JWT subject."));
                 return;
             }
-            if (jwtRevocationService.isRevoked(tokenId)) {
-                authenticationEntryPoint.commence(request, response, new BadCredentialsException("JWT has been revoked."));
+            if (!jwtRevocationService.isActive(tokenId)) {
+                authenticationEntryPoint.commence(request, response, new BadCredentialsException("JWT is not active."));
                 return;
             }
             UserDetails userDetails = userDetailsService.loadUserByUsername(subject);
@@ -78,5 +89,32 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             return;
         }
         filterChain.doFilter(request, response);
+    }
+
+    private String extractToken(HttpServletRequest request) {
+        String authorization = request.getHeader("Authorization");
+        if (authorization != null && authorization.startsWith("Bearer ")
+                && authorization.length() > "Bearer ".length()) {
+            return authorization.substring("Bearer ".length());
+        }
+        Cookie[] cookies = request.getCookies();
+        if (cookies != null) {
+            for (Cookie cookie : cookies) {
+                if (JwtCookieFactory.COOKIE_NAME.equals(cookie.getName()) && !cookie.getValue().isBlank()) {
+                    return cookie.getValue();
+                }
+            }
+        }
+        return null;
+    }
+
+    private boolean hasBearerToken(HttpServletRequest request) {
+        String authorization = request.getHeader("Authorization");
+        return authorization != null && authorization.startsWith("Bearer ")
+                && authorization.length() > "Bearer ".length();
+    }
+
+    private boolean isSafeMethod(String method) {
+        return Set.of("GET", "HEAD", "OPTIONS", "TRACE").contains(method);
     }
 }

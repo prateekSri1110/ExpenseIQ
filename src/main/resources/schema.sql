@@ -17,8 +17,3 @@ CREATE TABLE IF NOT EXISTS users (
     phone_number VARCHAR(30) NOT NULL,
     password_hash VARCHAR(60) NOT NULL
 );
-
-CREATE TABLE IF NOT EXISTS revoked_jwt_tokens (
-    token_id VARCHAR(36) NOT NULL PRIMARY KEY,
-    expires_at TIMESTAMP NOT NULL
-);

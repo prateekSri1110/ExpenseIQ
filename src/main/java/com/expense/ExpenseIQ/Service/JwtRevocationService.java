@@ -1,12 +1,9 @@
 package com.expense.ExpenseIQ.Service;
 
-import com.expense.ExpenseIQ.Entity.RevokedJwtToken;
-import com.expense.ExpenseIQ.Repository.RevokedJwtTokenRepository;
 import lombok.RequiredArgsConstructor;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
 import java.time.Instant;
 
 @Service
@@ -14,26 +11,30 @@ import java.time.Instant;
 public class JwtRevocationService {
 
     private final JwtService jwtService;
-    private final RevokedJwtTokenRepository revokedJwtTokenRepository;
+    private final JwtTokenStore jwtTokenStore;
 
-    public boolean isRevoked(String tokenId) {
-        return revokedJwtTokenRepository.existsByTokenId(tokenId);
+    public boolean isActive(String tokenId) {
+        return jwtTokenStore.contains(tokenId);
     }
 
-    @Transactional
+    public void register(String token) {
+        String tokenId = jwtService.extractTokenId(token);
+        if (tokenId == null || tokenId.isBlank()) {
+            throw new IllegalArgumentException("The JWT does not contain a token ID.");
+        }
+        Duration remaining = Duration.between(Instant.now(), jwtService.extractExpiration(token));
+        if (remaining.isNegative() || remaining.isZero()) {
+            throw new IllegalArgumentException("Cannot register an expired JWT.");
+        }
+        long ttlSeconds = remaining.getSeconds() + (remaining.getNano() == 0 ? 0 : 1);
+        jwtTokenStore.store(tokenId, ttlSeconds);
+    }
+
     public void revoke(String token) {
         String tokenId = jwtService.extractTokenId(token);
         if (tokenId == null || tokenId.isBlank()) {
             throw new IllegalArgumentException("The JWT does not contain a token ID.");
         }
-        if (!revokedJwtTokenRepository.existsByTokenId(tokenId)) {
-            revokedJwtTokenRepository.save(new RevokedJwtToken(tokenId, jwtService.extractExpiration(token)));
-        }
-    }
-
-    @Scheduled(fixedDelayString = "${app.jwt.revocation-cleanup-interval-ms:3600000}")
-    @Transactional
-    public void removeExpiredRevocations() {
-        revokedJwtTokenRepository.deleteByExpiresAtBefore(Instant.now());
+        jwtTokenStore.delete(tokenId);
     }
 }

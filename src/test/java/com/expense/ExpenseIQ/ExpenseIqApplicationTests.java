@@ -1,19 +1,28 @@
 package com.expense.ExpenseIQ;
 
 import com.expense.ExpenseIQ.Repository.AppUserRepository;
+import com.expense.ExpenseIQ.Config.JwtCookieFactory;
+import com.expense.ExpenseIQ.Service.JwtTokenStore;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.context.ActiveProfiles;
 
 import java.nio.charset.StandardCharsets;
-import java.util.Locale;
+import java.time.Instant;
 import java.util.UUID;
+import java.util.Locale;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -33,6 +42,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 		"spring.jpa.hibernate.ddl-auto=create-drop"
 })
 @AutoConfigureMockMvc
+@ActiveProfiles("test")
+@Import(ExpenseIqApplicationTests.TestJwtTokenStoreConfiguration.class)
 class ExpenseIqApplicationTests {
 
 	@Autowired
@@ -63,18 +74,27 @@ class ExpenseIqApplicationTests {
 						.content("{\"email\":\"" + email + "\",\"password\":\"" + password + "\"}"))
 				.andExpect(status().isOk())
 				.andReturn();
-		Matcher tokenMatcher = Pattern.compile("\"accessToken\":\"([^\"]+)\"")
-				.matcher(loginResult.getResponse().getContentAsString());
-		org.junit.jupiter.api.Assertions.assertTrue(tokenMatcher.find());
-		String token = tokenMatcher.group(1);
+		jakarta.servlet.http.Cookie authCookie = loginResult.getResponse().getCookie(JwtCookieFactory.COOKIE_NAME);
+		org.junit.jupiter.api.Assertions.assertNotNull(authCookie);
+		org.junit.jupiter.api.Assertions.assertTrue(authCookie.isHttpOnly());
+		org.junit.jupiter.api.Assertions.assertFalse(loginResult.getResponse().getContentAsString().contains("accessToken"));
+		org.junit.jupiter.api.Assertions.assertTrue(loginResult.getResponse().getHeader("Set-Cookie").contains("SameSite=Lax"));
+		String token = authCookie.getValue();
+		String csrfToken = extractCsrfToken(loginResult.getResponse().getContentAsString());
+
+		mockMvc.perform(post("/api/auth/logout").cookie(authCookie))
+				.andExpect(status().isForbidden());
 
 		mockMvc.perform(post("/api/auth/logout")
-						.header("Authorization", "Bearer " + token))
+						.cookie(authCookie)
+						.header("X-CSRF-TOKEN", csrfToken))
 				.andExpect(status().isOk())
 				.andExpect(result -> {
 					String body = result.getResponse().getContentAsString();
 					org.junit.jupiter.api.Assertions.assertTrue(body.contains("\"status\":200"));
 					org.junit.jupiter.api.Assertions.assertTrue(body.contains("\"body\":null"));
+					org.junit.jupiter.api.Assertions.assertTrue(
+							result.getResponse().getHeader("Set-Cookie").contains("Max-Age=0"));
 				});
 
 		mockMvc.perform(get("/api/transactions")
@@ -160,13 +180,25 @@ class ExpenseIqApplicationTests {
 						.content("{\"email\":\"" + email + "\",\"password\":\"" + password + "\"}"))
 				.andExpect(status().isOk())
 				.andReturn();
-		Matcher tokenMatcher = Pattern.compile("\"accessToken\":\"([^\"]+)\"")
-				.matcher(loginResult.getResponse().getContentAsString());
 		org.junit.jupiter.api.Assertions.assertTrue(loginResult.getResponse().getContentAsString()
 				.contains("\"message\":\"Login successful.\""));
 		org.junit.jupiter.api.Assertions.assertTrue(loginResult.getResponse().getContentAsString().contains("\"body\":"));
-		org.junit.jupiter.api.Assertions.assertTrue(tokenMatcher.find());
-		String token = tokenMatcher.group(1);
+		jakarta.servlet.http.Cookie authCookie = loginResult.getResponse().getCookie(JwtCookieFactory.COOKIE_NAME);
+		org.junit.jupiter.api.Assertions.assertNotNull(authCookie);
+		org.junit.jupiter.api.Assertions.assertFalse(loginResult.getResponse().getContentAsString().contains("accessToken"));
+		String csrfToken = extractCsrfToken(loginResult.getResponse().getContentAsString());
+		String token = authCookie.getValue();
+
+		mockMvc.perform(get("/api/auth/me")
+						.cookie(authCookie))
+				.andExpect(status().isOk())
+				.andExpect(result -> {
+					String body = result.getResponse().getContentAsString();
+					org.junit.jupiter.api.Assertions.assertTrue(body.contains("\"email\":\"" + email + "\""));
+					org.junit.jupiter.api.Assertions.assertTrue(body.contains("\"name\":\"Test User\""));
+					org.junit.jupiter.api.Assertions.assertFalse(body.contains("\"phoneNumber\""));
+					org.junit.jupiter.api.Assertions.assertTrue(body.contains("\"csrfToken\":\"" + csrfToken + "\""));
+				});
 
 		MockMultipartFile csv = new MockMultipartFile(
 				"file",
@@ -202,5 +234,46 @@ class ExpenseIqApplicationTests {
 						.param("endDate", "2026-01-31")
 						.header("Authorization", "Bearer invalid-token"))
 				.andExpect(status().isUnauthorized());
+	}
+
+	private String extractCsrfToken(String responseBody) {
+		Matcher matcher = Pattern.compile("\"csrfToken\":\"([^\"]+)\"").matcher(responseBody);
+		org.junit.jupiter.api.Assertions.assertTrue(matcher.find());
+		return matcher.group(1);
+	}
+
+	@TestConfiguration
+	static class TestJwtTokenStoreConfiguration {
+
+		@Bean
+		@Primary
+		JwtTokenStore jwtTokenStore() {
+			return new JwtTokenStore() {
+				private final ConcurrentHashMap<String, Instant> activeTokens = new ConcurrentHashMap<>();
+
+				@Override
+				public void store(String tokenId, long ttlSeconds) {
+					activeTokens.put(tokenId, Instant.now().plusSeconds(ttlSeconds));
+				}
+
+				@Override
+				public boolean contains(String tokenId) {
+					Instant expiry = activeTokens.get(tokenId);
+					if (expiry == null) {
+						return false;
+					}
+					if (expiry.isAfter(Instant.now())) {
+						return true;
+					}
+					activeTokens.remove(tokenId, expiry);
+					return false;
+				}
+
+				@Override
+				public void delete(String tokenId) {
+					activeTokens.remove(tokenId);
+				}
+			};
+		}
 	}
 }

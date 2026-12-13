@@ -1,8 +1,9 @@
 package com.expense.ExpenseIQ.Service;
 
-import com.expense.ExpenseIQ.Dtos.AuthResponse;
+import com.expense.ExpenseIQ.Dtos.AuthSession;
 import com.expense.ExpenseIQ.Dtos.LoginRequest;
 import com.expense.ExpenseIQ.Dtos.RegisterRequest;
+import com.expense.ExpenseIQ.Dtos.UserProfileResponse;
 import com.expense.ExpenseIQ.Dtos.UserResponse;
 import com.expense.ExpenseIQ.Entity.AppUser;
 import com.expense.ExpenseIQ.Repository.AppUserRepository;
@@ -26,6 +27,7 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final AuthenticationManager authenticationManager;
     private final JwtService jwtService;
+    private final JwtRevocationService jwtRevocationService;
 
     public UserResponse register(RegisterRequest request) {
         String email = normalizeEmail(request.email());
@@ -45,12 +47,25 @@ public class AuthService {
         }
     }
 
-    public AuthResponse login(LoginRequest request) {
+    public AuthSession login(LoginRequest request) {
         Authentication authentication = authenticationManager.authenticate(
                 UsernamePasswordAuthenticationToken.unauthenticated(
                         normalizeEmail(request.email()), request.password()));
         UserDetails userDetails = (UserDetails) authentication.getPrincipal();
-        return new AuthResponse(jwtService.generateToken(userDetails), "Bearer", jwtService.getExpirationSeconds());
+        AppUser user = appUserRepository.findByEmail(userDetails.getUsername())
+                .orElseThrow(() -> new IllegalStateException("Authenticated user no longer exists."));
+        String token = jwtService.generateToken(userDetails, user.getName());
+        jwtRevocationService.register(token);
+        return new AuthSession(token, jwtService.extractCsrfToken(token), jwtService.getExpirationSeconds());
+    }
+
+    public UserProfileResponse getUserDetails(String token) {
+        String email = jwtService.extractEmail(token);
+        String name = jwtService.extractName(token);
+        if (email == null || email.isBlank() || name == null || name.isBlank()) {
+            throw new IllegalArgumentException("The JWT does not contain user profile details. Please log in again.");
+        }
+        return new UserProfileResponse(email, name, jwtService.extractCsrfToken(token));
     }
 
     private String normalizeEmail(String email) {

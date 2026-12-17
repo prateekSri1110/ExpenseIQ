@@ -2,7 +2,9 @@ package com.expense.ExpenseIQ.Service.Impl;
 
 import com.expense.ExpenseIQ.Config.ExcelConverter;
 import com.expense.ExpenseIQ.Dtos.TransactionDTO;
+import com.expense.ExpenseIQ.Entity.AppUser;
 import com.expense.ExpenseIQ.Entity.UploadedTransaction;
+import com.expense.ExpenseIQ.Repository.AppUserRepository;
 import com.expense.ExpenseIQ.Repository.UploadedTransactionRepository;
 import com.expense.ExpenseIQ.Service.DuplicateTransactionIdException;
 import com.expense.ExpenseIQ.Service.InvalidTransactionCsvException;
@@ -10,6 +12,8 @@ import com.expense.ExpenseIQ.Service.TransactionUploadService;
 import org.springframework.dao.DataIntegrityViolationException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -31,6 +35,7 @@ import java.util.Set;
 public class TransactionUploadServiceImpl implements TransactionUploadService {
 
     private final UploadedTransactionRepository repository;
+    private final AppUserRepository appUserRepository;
     private final ExcelConverter excelConverter;
 
     private static final List<DateTimeFormatter> DATE_TIME_FORMATS = List.of(
@@ -49,6 +54,9 @@ public class TransactionUploadServiceImpl implements TransactionUploadService {
         if (file == null || file.isEmpty()) {
             throw new InvalidTransactionCsvException("Upload a non-empty CSV file.");
         }
+        String email = SecurityContextHolder.getContext().getAuthentication().getName();
+        AppUser user = appUserRepository.findByEmail(email)
+                .orElseThrow(() -> new UsernameNotFoundException("User not found."));
         List<TransactionDTO> transactionDtos = excelConverter.convert(file, TransactionDTO.class);
         if (transactionDtos.isEmpty()) {
             throw new InvalidTransactionCsvException("The CSV file contains no transaction rows.");
@@ -81,7 +89,9 @@ public class TransactionUploadServiceImpl implements TransactionUploadService {
                     dto.getTo(),
                     dto.getFrom(),
                     transactionId,
-                    amount
+                    amount,
+                    user.getId(),
+                    user.getName()
             ));
         }
 

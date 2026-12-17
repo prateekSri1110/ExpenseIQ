@@ -1,20 +1,21 @@
 package com.expense.ExpenseIQ.Entity;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
+import jakarta.persistence.*;
+import lombok.AllArgsConstructor;
 import lombok.Getter;
+import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalTime;
 
 @Entity
-@Table(name = "uploaded_transactions")
 @Getter
+@Setter
+@AllArgsConstructor
+@RequiredArgsConstructor
+@Table(name = "uploaded_transactions")
 public class UploadedTransaction {
 
     @Id
@@ -45,11 +46,15 @@ public class UploadedTransaction {
     @Column(name = "amount")
     private BigDecimal amount;
 
-    protected UploadedTransaction() {
-    }
+    @Column(name = "user_id")
+    private Long userId;
+
+    @Column(name = "user_name", length = 100)
+    private String userName;
 
     public UploadedTransaction(LocalDate date, LocalTime time, String received, String paid,
-                               String to, String from, String transactionId, BigDecimal amount) {
+                               String to, String from, String transactionId, BigDecimal amount,
+                               Long userId, String userName) {
         this.date = date;
         this.time = time;
         this.received = received;
@@ -58,5 +63,7 @@ public class UploadedTransaction {
         this.from = from;
         this.transactionId = transactionId;
         this.amount = amount;
+        this.userId = userId;
+        this.userName = userName;
     }
 }

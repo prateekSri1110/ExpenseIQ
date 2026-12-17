@@ -7,7 +7,9 @@ CREATE TABLE IF NOT EXISTS uploaded_transactions (
     to_party VARCHAR(255),
     from_party VARCHAR(255),
     transaction_id VARCHAR(255) UNIQUE,
-    amount DECIMAL(19, 4)
+    amount DECIMAL(19, 4),
+    user_id BIGINT,
+    user_name VARCHAR(100)
 );
 
 CREATE TABLE IF NOT EXISTS users (

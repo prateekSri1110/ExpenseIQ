@@ -1,15 +1,25 @@
 package com.expense.ExpenseIQ.Entity;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
+import jakarta.persistence.*;
+import lombok.AllArgsConstructor;
+import lombok.Getter;
+import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 
 @Entity
+@AllArgsConstructor
+@RequiredArgsConstructor
+@Getter
+@Setter
 @Table(name = "users")
 public class AppUser {
+
+    public AppUser(String email, String name, String phoneNumber, String passwordHash) {
+        this.email = email;
+        this.name = name;
+        this.phoneNumber = phoneNumber;
+        this.passwordHash = passwordHash;
+    }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -26,34 +36,4 @@ public class AppUser {
 
     @Column(name = "password_hash", nullable = false, length = 60)
     private String passwordHash;
-
-    protected AppUser() {
-    }
-
-    public AppUser(String email, String name, String phoneNumber, String passwordHash) {
-        this.email = email;
-        this.name = name;
-        this.phoneNumber = phoneNumber;
-        this.passwordHash = passwordHash;
-    }
-
-    public Long getId() {
-        return id;
-    }
-
-    public String getEmail() {
-        return email;
-    }
-
-    public String getName() {
-        return name;
-    }
-
-    public String getPhoneNumber() {
-        return phoneNumber;
-    }
-
-    public String getPasswordHash() {
-        return passwordHash;
-    }
 }

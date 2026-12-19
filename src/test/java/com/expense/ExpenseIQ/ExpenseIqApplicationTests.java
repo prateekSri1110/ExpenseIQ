@@ -106,12 +106,12 @@ class ExpenseIqApplicationTests {
 
 	@Test
 	void browserPreflightAllowsLocalFrontendPorts() throws Exception {
-		mockMvc.perform(options("/api/auth/register")
-						.header("Origin", "http://localhost:5174")
+		mockMvc.perform(options("/expenseiq/auth/login")
+						.header("Origin", "http://localhost:5173")
 						.header("Access-Control-Request-Method", "POST")
 						.header("Access-Control-Request-Headers", "content-type"))
 				.andExpect(status().isOk())
-				.andExpect(header().string("Access-Control-Allow-Origin", "http://localhost:5174"));
+				.andExpect(header().string("Access-Control-Allow-Origin", "http://localhost:5173"));
 	}
 
 	@Test
